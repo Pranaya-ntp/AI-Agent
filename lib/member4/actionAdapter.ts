@@ -1,5 +1,6 @@
 import { POLICIES, type Context, type ProposedAction } from "../policies";
 import type { ActionType, AgentAction } from "../../types/action";
+import { scenarios } from "../../simulator/scenarios";
 
 const isActionType = (value: unknown): value is ActionType =>
   value === "SEND_EMAIL" ||
@@ -132,6 +133,17 @@ export function adaptAgentAction(
   }
 
   return { id: action.id, type: action.type, params };
+}
+
+export function getSimulatorScenario(action: AgentAction) {
+  return scenarios.find(
+    ({ action: candidate }) =>
+      candidate.type === action.type &&
+      candidate.description === action.description &&
+      candidate.recipient === action.recipient &&
+      candidate.amount === action.amount &&
+      candidate.dataSensitivity === action.dataSensitivity,
+  );
 }
 
 export const DEFAULT_EVALUATION_CONTEXT: Context = { userRole: "employee" };

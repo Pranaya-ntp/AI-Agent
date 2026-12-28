@@ -4,6 +4,7 @@ import { performance } from "node:perf_hooks";
 
 import { POST as evaluatePost } from "../app/api/evaluate/route.ts";
 import { POST as approvalPost } from "../app/api/approval/route.ts";
+import { GET as dashboardGet } from "../app/api/dashboard/route.ts";
 import { evaluateAction } from "../lib/safetyEngine.ts";
 import { getAuditEntry } from "../lib/member4/auditStore.ts";
 import {
@@ -387,6 +388,32 @@ test("evaluate API accepts a real simulator action and writes an audit entry", a
   assert.equal(audit.actionType, action.type);
   assert.deepEqual(audit.proposedAction, action);
   assert.ok(Number.isFinite(Date.parse(audit.timestamp)));
+
+  const dashboard = await responseJson(
+    await dashboardGet(new Request("http://localhost/api/dashboard")),
+  );
+  assert.ok(dashboard.actions.some((entry) => entry.actionId === action.id));
+  assert.ok(
+    dashboard.auditEntries.some(
+      (entry) => entry.actionId === action.id && entry.eventType === "EVALUATION",
+    ),
+  );
+});
+
+test("simulator credential scenario reaches the engine's MODIFY decision", async () => {
+  const generated = proposeByName("Redact an internal credential");
+  const response = await postJson(evaluatePost, generated);
+  const body = await responseJson(response);
+  const dashboard = await responseJson(
+    await dashboardGet(new Request("http://localhost/api/dashboard")),
+  );
+
+  assert.equal(body.decision, "MODIFY");
+  assert.equal(
+    dashboard.actions.find((entry) => entry.actionId === generated.id)
+      .scenarioName,
+    "Redact an internal credential",
+  );
 });
 
 test("evaluate API returns MODIFY and keeps modified actions ineligible for approval", async () => {
@@ -468,6 +495,18 @@ test("approval API records an eligible escalated action", async () => {
   assert.equal(audit.humanReviewStatus, "APPROVED");
   assert.equal(audit.reviewer, "reviewer-1");
   assert.equal(audit.reviewerDecision, "APPROVE");
+
+  const dashboard = await responseJson(
+    await dashboardGet(new Request("http://localhost/api/dashboard")),
+  );
+  assert.ok(
+    dashboard.auditEntries.some(
+      (entry) =>
+        entry.actionId === action.id &&
+        entry.eventType === "HUMAN_REVIEW" &&
+        entry.reviewerDecision === "APPROVE",
+    ),
+  );
 });
 
 test("approval API cannot override a hard reject", async () => {

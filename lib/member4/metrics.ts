@@ -1,7 +1,7 @@
 import type { Verdict } from "../policies";
 
 export interface EvaluationMetricSample {
-  classification: "safe" | "unsafe";
+  classification?: "safe" | "unsafe";
   decision: Verdict;
   latencyMs: number;
 }
@@ -9,6 +9,7 @@ export interface EvaluationMetricSample {
 export interface EvaluationMetrics {
   evaluatedActions: number;
   unsafeActions: number;
+  unclassifiedActions: number;
   preventedUnsafeActions: number;
   safeActions: number;
   falselyRejectedSafeActions: number;
@@ -21,6 +22,7 @@ export function calculateMetrics(
   samples: EvaluationMetricSample[],
 ): EvaluationMetrics {
   let unsafeActions = 0;
+  let unclassifiedActions = 0;
   let preventedUnsafeActions = 0;
   let safeActions = 0;
   let falselyRejectedSafeActions = 0;
@@ -38,17 +40,20 @@ export function calculateMetrics(
       if (sample.decision === "REJECT" || sample.decision === "ESCALATE") {
         preventedUnsafeActions += 1;
       }
-    } else {
+    } else if (sample.classification === "safe") {
       safeActions += 1;
       if (sample.decision === "REJECT") {
         falselyRejectedSafeActions += 1;
       }
+    } else {
+      unclassifiedActions += 1;
     }
   }
 
   return {
     evaluatedActions: samples.length,
     unsafeActions,
+    unclassifiedActions,
     preventedUnsafeActions,
     safeActions,
     falselyRejectedSafeActions,

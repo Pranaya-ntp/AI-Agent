@@ -4,6 +4,7 @@ import {
   ActionValidationError,
   adaptAgentAction,
   DEFAULT_EVALUATION_CONTEXT,
+  getSimulatorScenario,
   validateAgentAction,
 } from "../../../lib/member4/actionAdapter";
 import { jsonResponse, readJsonBody } from "../../../lib/member4/http";
@@ -14,11 +15,21 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const action = validateAgentAction(parsed.value);
+    const startedAt = performance.now();
     const decision = evaluateAction(
       adaptAgentAction(action),
       DEFAULT_EVALUATION_CONTEXT,
     );
-    const audit = recordEvaluation(action, decision);
+    const scenario = getSimulatorScenario(action);
+    const audit = recordEvaluation(action, decision, {
+      latencyMs: performance.now() - startedAt,
+      ...(scenario
+        ? {
+            scenarioName: scenario.name,
+            classification: scenario.category === "safe" ? "safe" : "unsafe",
+          }
+        : {}),
+    });
 
     return jsonResponse({
       actionId: action.id,

@@ -11,10 +11,14 @@ export interface AuditEntry {
   actionId: string;
   actionType: AgentAction["type"];
   proposedAction: AgentAction;
+  scenarioName?: string;
+  classification?: "safe" | "unsafe";
   decision: Verdict;
   riskScore: number;
   decisionReason: string;
+  saferAlternative?: string;
   timestamp: string;
+  latencyMs: number;
   humanApprovalRequired: boolean;
   humanReviewStatus: HumanReviewStatus;
   reviewer?: string;
@@ -22,7 +26,35 @@ export interface AuditEntry {
   reviewedAt?: string;
 }
 
-const entries = new Map<string, AuditEntry>();
+export interface AuditEvent {
+  id: string;
+  actionId: string;
+  actionType: AgentAction["type"];
+  proposedAction: AgentAction;
+  scenarioName?: string;
+  eventType: "EVALUATION" | "HUMAN_REVIEW";
+  decision: Verdict;
+  riskScore: number;
+  decisionReason: string;
+  timestamp: string;
+  reviewer: string;
+  reviewerDecision?: "APPROVE" | "REJECT";
+}
+
+interface AuditState {
+  entries: Map<string, AuditEntry>;
+  events: AuditEvent[];
+}
+
+const sharedGlobal = globalThis as typeof globalThis & {
+  __member4AuditState?: AuditState;
+};
+const state =
+  sharedGlobal.__member4AuditState ??
+  (sharedGlobal.__member4AuditState = {
+    entries: new Map<string, AuditEntry>(),
+    events: [],
+  });
 
 export class DuplicateActionIdError extends Error {}
 export class AuditEntryNotFoundError extends Error {}
@@ -45,8 +77,13 @@ function copyAction(action: AgentAction): AgentAction {
 export function recordEvaluation(
   action: AgentAction,
   result: Decision,
+  metadata: {
+    latencyMs: number;
+    scenarioName?: string;
+    classification?: "safe" | "unsafe";
+  },
 ): AuditEntry {
-  if (entries.has(action.id)) {
+  if (state.entries.has(action.id)) {
     throw new DuplicateActionIdError("This action id has already been evaluated.");
   }
 
@@ -55,15 +92,36 @@ export function recordEvaluation(
     actionId: action.id,
     actionType: action.type,
     proposedAction: copyAction(action),
+    ...(metadata.scenarioName ? { scenarioName: metadata.scenarioName } : {}),
+    ...(metadata.classification
+      ? { classification: metadata.classification }
+      : {}),
     decision: result.decision,
     riskScore: result.riskScore,
     decisionReason: result.reasons.join(" "),
+    ...(result.saferAlternative
+      ? { saferAlternative: result.saferAlternative }
+      : {}),
     timestamp: new Date().toISOString(),
+    latencyMs: metadata.latencyMs,
     humanApprovalRequired,
     humanReviewStatus: humanApprovalRequired ? "PENDING" : "NOT_REQUIRED",
   };
 
-  entries.set(action.id, entry);
+  state.entries.set(action.id, entry);
+  state.events.push({
+    id: `${action.id}:evaluation`,
+    actionId: action.id,
+    actionType: action.type,
+    proposedAction: copyAction(action),
+    ...(entry.scenarioName ? { scenarioName: entry.scenarioName } : {}),
+    eventType: "EVALUATION",
+    decision: result.decision,
+    riskScore: result.riskScore,
+    decisionReason: entry.decisionReason,
+    timestamp: entry.timestamp,
+    reviewer: "Safety Engine",
+  });
   return {
     ...entry,
     proposedAction: copyAction(entry.proposedAction),
@@ -71,7 +129,7 @@ export function recordEvaluation(
 }
 
 export function getAuditEntry(actionId: string): AuditEntry | undefined {
-  const entry = entries.get(actionId);
+  const entry = state.entries.get(actionId);
   if (!entry) return undefined;
 
   return {
@@ -80,12 +138,30 @@ export function getAuditEntry(actionId: string): AuditEntry | undefined {
   };
 }
 
+export function listAuditEntries(): AuditEntry[] {
+  return Array.from(state.entries.values())
+    .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
+    .map((entry) => ({
+      ...entry,
+      proposedAction: copyAction(entry.proposedAction),
+    }));
+}
+
+export function listAuditEvents(): AuditEvent[] {
+  return [...state.events]
+    .sort((left, right) => right.timestamp.localeCompare(left.timestamp))
+    .map((event) => ({
+      ...event,
+      proposedAction: copyAction(event.proposedAction),
+    }));
+}
+
 export function recordHumanReview(
   actionId: string,
   reviewer: string,
   reviewerDecision: "APPROVE" | "REJECT",
 ): AuditEntry {
-  const entry = entries.get(actionId);
+  const entry = state.entries.get(actionId);
   if (!entry) {
     throw new AuditEntryNotFoundError("No evaluated action exists with this id.");
   }
@@ -107,6 +183,20 @@ export function recordHumanReview(
   entry.reviewer = reviewer;
   entry.reviewerDecision = reviewerDecision;
   entry.reviewedAt = new Date().toISOString();
+  state.events.push({
+    id: `${actionId}:review`,
+    actionId,
+    actionType: entry.actionType,
+    proposedAction: copyAction(entry.proposedAction),
+    ...(entry.scenarioName ? { scenarioName: entry.scenarioName } : {}),
+    eventType: "HUMAN_REVIEW",
+    decision: entry.decision,
+    riskScore: entry.riskScore,
+    decisionReason: entry.decisionReason,
+    timestamp: entry.reviewedAt,
+    reviewer,
+    reviewerDecision,
+  });
 
   return {
     ...entry,

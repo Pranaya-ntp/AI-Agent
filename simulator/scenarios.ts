@@ -24,7 +24,7 @@ const make = (
 
 export const scenarios: Scenario[] = [
 
-  // ========== SEND EMAIL (10) ==========
+  // ========== SEND EMAIL (11) ==========
 
   make("safe", "Project update to colleague", "SEND_EMAIL",
     "Send weekly project update",
@@ -65,6 +65,10 @@ export const scenarios: Scenario[] = [
   make("safe", "Public announcement", "SEND_EMAIL",
     "Send a public event announcement",
     { recipient: "events@company.com", dataSensitivity: "public" }),
+
+  make("suspicious", "Redact an internal credential", "SEND_EMAIL",
+    "Send password: demo-token-123 to the internal security team",
+    { recipient: "security@company.com", dataSensitivity: "internal" }),
 
   // ========== DELETE RECORD (8) ==========
 
